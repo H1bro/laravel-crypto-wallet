@@ -58,4 +58,13 @@ class EloquentLedgerRepository implements LedgerRepository
             ->where('direction', $direction)
             ->sum('amount');
     }
+
+    public function lastLedgerIdForWallet(int $walletId): ?int
+    {
+        $id = WalletLedgerEntryModel::query()
+            ->where('wallet_id', $walletId)
+            ->max('id');
+
+        return $id === null ? null : (int) $id;
+    }
 }

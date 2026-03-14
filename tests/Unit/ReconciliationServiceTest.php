@@ -102,4 +102,17 @@ final class FakeLedgerRepository implements LedgerRepository
 
         return $sum;
     }
+
+    public function lastLedgerIdForWallet(int $walletId): ?int
+    {
+        $last = null;
+
+        foreach ($this->entries as $entry) {
+            if ($entry->walletId() === $walletId) {
+                $last = $entry->id();
+            }
+        }
+
+        return $last;
+    }
 }

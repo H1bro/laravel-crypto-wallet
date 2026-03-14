@@ -7,12 +7,14 @@ use App\Application\Contracts\IdempotencyStore;
 use App\Application\Contracts\RequestHasher;
 use App\Application\Contracts\TransactionManager;
 use App\Domain\Ledger\LedgerRepository;
+use App\Domain\Locking\WalletLockService;
 use App\Domain\Outbox\OutboxRepository;
 use App\Domain\Transfer\TransferRepository;
 use App\Domain\Wallet\WalletRepository;
 use App\Infrastructure\Events\LaravelEventBus;
 use App\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Infrastructure\Idempotency\RequestHasher as InfrastructureRequestHasher;
+use App\Infrastructure\Locking\RedisWalletLockService;
 use App\Infrastructure\Persistence\Eloquent\Mappers\WalletMapper;
 use App\Infrastructure\Persistence\Eloquent\Repositories\EloquentLedgerRepository;
 use App\Infrastructure\Persistence\Eloquent\Repositories\EloquentOutboxRepository;
@@ -36,6 +38,7 @@ class TransferFundsTest extends TestCase
         $this->app->singleton(EventBus::class, LaravelEventBus::class);
         $this->app->singleton(IdempotencyStore::class, DatabaseIdempotencyStore::class);
         $this->app->singleton(RequestHasher::class, InfrastructureRequestHasher::class);
+        $this->app->singleton(WalletLockService::class, RedisWalletLockService::class);
 
         $this->app->singleton(WalletMapper::class, WalletMapper::class);
         $this->app->singleton(WalletRepository::class, EloquentWalletRepository::class);

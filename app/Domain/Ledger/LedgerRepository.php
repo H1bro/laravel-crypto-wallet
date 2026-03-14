@@ -9,4 +9,6 @@ interface LedgerRepository
     public function sumSignedByWallet(int $walletId): int;
 
     public function sumByTypeAndDirection(string $type, string $direction): int;
+
+    public function lastLedgerIdForWallet(int $walletId): ?int;
 }

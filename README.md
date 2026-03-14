@@ -216,3 +216,49 @@ flowchart LR
     E --> F["Worker"]
     F --> G["Event Bus"]
 ```
+
+## Distributed Locking
+
+Для защиты от конкурентных переводов добавлен распределённый lock-слой:
+
+- `app/Domain/Locking/WalletLockService.php` (доменный контракт)
+- `app/Infrastructure/Locking/RedisWalletLockService.php` (Redis/Laravel lock)
+
+`TransferFundsService` захватывает lock для обоих кошельков до начала транзакции.
+Формат ключа: `wallet_lock:{wallet_id}`.
+
+Lock имеет TTL и авто-истечение, что снижает риск вечных блокировок.
+
+## Ledger Snapshotting
+
+Добавлены снапшоты состояния кошелька для ускорения расчётов и сверок:
+
+- таблица `wallet_snapshots` (`wallet_id`, `balance`, `last_ledger_id`, `created_at`)
+- сервис `app/Application/Services/LedgerSnapshotService.php`
+- команда `php artisan wallet:snapshot`
+
+Снапшоты не изменяют ledger-историю (ledger остаётся append-only).
+
+## Event Replay
+
+Добавлена команда `php artisan ledger:replay`.
+
+Она:
+
+- читает ledger-записи по порядку;
+- переигрывает их в derived state;
+- сравнивает derived balance с текущим состоянием кошельков.
+
+Использование: аудит, реконсиляция, восстановление аналитических read-model.
+
+## Lock + Outbox Flow Diagram
+
+```mermaid
+flowchart LR
+    A["API"] --> B["UseCase"]
+    B --> C["Lock"]
+    C --> D["Ledger"]
+    D --> E["Wallet"]
+    E --> F["Outbox"]
+    F --> G["Worker"]
+```
