@@ -84,6 +84,18 @@ class TransferFundsTest extends TestCase
 
         $this->assertDatabaseCount('transfers', 1);
         $this->assertDatabaseCount('wallet_ledger_entries', 2);
+        $this->assertDatabaseHas('wallet_ledger_entries', [
+            'wallet_id' => $fromWallet->id,
+            'direction' => 'debit',
+            'type' => 'transfer',
+            'amount' => 700,
+        ]);
+        $this->assertDatabaseHas('wallet_ledger_entries', [
+            'wallet_id' => $toWallet->id,
+            'direction' => 'credit',
+            'type' => 'transfer',
+            'amount' => 700,
+        ]);
     }
 
     public function test_transfer_is_idempotent_for_same_key(): void

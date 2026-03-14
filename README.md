@@ -88,6 +88,15 @@
 7. Сохраняется idempotency-result, публикуются domain events.
 8. Listener отправляет async job для побочных эффектов (notification/audit hook).
 
+### Double-Entry Ledger (Transfer)
+
+Для `transfer` каждая операция фиксируется двумя записями в `wallet_ledger_entries`:
+
+- `direction=debit`, `type=transfer` для кошелька-отправителя.
+- `direction=credit`, `type=transfer` для кошелька-получателя.
+
+Инвариант: сумма `debit` должна быть равна сумме `credit` для `type=transfer`.
+
 ### Новые таблицы
 
 - `transfers` — реестр переводов.

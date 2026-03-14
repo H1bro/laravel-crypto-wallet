@@ -9,6 +9,7 @@ class WalletLedgerEntry extends Model
 {
     protected $fillable = [
         'wallet_id',
+        'direction',
         'type',
         'status',
         'amount',

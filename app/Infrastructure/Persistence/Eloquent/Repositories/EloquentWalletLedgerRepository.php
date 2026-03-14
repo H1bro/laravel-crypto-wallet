@@ -9,6 +9,7 @@ class EloquentWalletLedgerRepository implements WalletLedgerRepository
 {
     public function append(
         int $walletId,
+        string $direction,
         string $type,
         int $amount,
         string $idempotencyKey,
@@ -22,6 +23,7 @@ class EloquentWalletLedgerRepository implements WalletLedgerRepository
                 'idempotency_key' => $idempotencyKey,
             ],
             [
+                'direction' => $direction,
                 'type' => $type,
                 'status' => 'completed',
                 'amount' => $amount,

@@ -6,6 +6,7 @@ interface WalletLedgerRepository
 {
     public function append(
         int $walletId,
+        string $direction,
         string $type,
         int $amount,
         string $idempotencyKey,

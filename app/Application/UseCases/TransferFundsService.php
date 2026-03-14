@@ -77,28 +77,35 @@ final class TransferFundsService
                     idempotencyKey: $input->idempotencyKey,
                 );
 
+                $debitAmount = $input->amount;
+                $creditAmount = $input->amount;
+
+                if ($debitAmount !== $creditAmount) {
+                    throw new InvalidWalletOperation('Transfer ledger entries are unbalanced.');
+                }
+
                 $this->walletLedgerRepository->append(
                     walletId: $fromWallet->id(),
-                    type: 'debit',
-                    amount: $input->amount,
+                    direction: 'debit',
+                    type: 'transfer',
+                    amount: $debitAmount,
                     idempotencyKey: sprintf('transfer:debit:%s', $input->idempotencyKey),
                     referenceType: 'transfer',
                     referenceId: $transfer->id(),
                     meta: [
-                        'direction' => 'out',
                         'counterparty_wallet_id' => $toWallet->id(),
                     ]
                 );
 
                 $this->walletLedgerRepository->append(
                     walletId: $toWallet->id(),
-                    type: 'credit',
-                    amount: $input->amount,
+                    direction: 'credit',
+                    type: 'transfer',
+                    amount: $creditAmount,
                     idempotencyKey: sprintf('transfer:credit:%s', $input->idempotencyKey),
                     referenceType: 'transfer',
                     referenceId: $transfer->id(),
                     meta: [
-                        'direction' => 'in',
                         'counterparty_wallet_id' => $fromWallet->id(),
                     ]
                 );
