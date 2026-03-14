@@ -1,264 +1,299 @@
-# Crypto Balance Module (Laravel)
+# Fintech Wallet Backend (Crypto Wallet Engine)
 
-Простой модуль учёта крипто-баланса пользователя для личного кабинета.
+**Учебный проект.**
 
-## Что умеет
+Этот репозиторий демонстрирует архитектуру backend‑системы для
+финансовых операций\
+(double‑entry ledger, idempotent API, transactional transfers и т.д.).
 
-- Зачислять депозит после достижения нужного числа подтверждений сети.
-- Резервировать средства при создании вывода (`hold`).
-- Финализировать списание после успешной отправки on-chain (`debit`).
-- Снимать резерв при неуспешном выводе (`release`).
-- Вести неизменяемый журнал операций (`ledger`).
+Проект вдохновлён архитектурными подходами, применяемыми в
+финтех‑системах (Stripe, Coinbase).
 
-## Основные сущности
+Цель проекта --- показать инженерные решения, используемые при
+разработке надёжных денежных систем.
 
-- `wallets` — баланс и резерв пользователя по активу.
-- `wallet_ledger_entries` — журнал `credit/debit/hold/release`.
-- `blockchain_deposits` — входящие транзакции и подтверждения.
-- `withdrawal_requests` — заявки на вывод и их статусы.
+------------------------------------------------------------------------
 
-## Логика зачисления
+# 1. Overview
 
-1. Приходит событие по депозиту (`tx_hash`, `address`, `amount`, `confirmations`).
-2. Депозит сохраняется идемпотентно (уникальность `tx_hash + address`).
-3. Пока подтверждений меньше порога, статус `pending`.
-4. После достижения `min_confirmations`:
-   - создаётся `credit` в ledger,
-   - увеличивается `wallet.balance`,
-   - депозит становится `confirmed`.
+Проект реализует wallet‑систему с акцентом на:
 
-## Логика списания
+-   финансовую консистентность
+-   безопасную обработку повторных запросов
+-   предсказуемое поведение при конкурентных операциях
 
-1. При создании вывода считается `total = amount + fee`.
-2. Проверяется `available = balance - reserved`.
-3. Если средств достаточно:
-   - создаётся заявка `withdrawal_request (pending)`,
-   - увеличивается `wallet.reserved` (`hold` в ledger).
-4. При успешной отправке on-chain:
-   - уменьшается `wallet.reserved`,
-   - уменьшается `wallet.balance`,
-   - создаётся `debit` в ledger,
-   - заявка переводится в `completed`.
-5. При ошибке:
-   - резерв снимается (`release`),
-   - заявка переводится в `failed`.
+Ключевые свойства системы:
 
-## Риски, которые учитываются
+• double‑entry ledger accounting\
+• idempotent API (Stripe‑style)\
+• distributed wallet locking\
+• transactional outbox\
+• ledger reconciliation\
+• event‑driven processing
 
-- Дубликаты webhook/повторов — через идемпотентные ключи и уникальные индексы.
-- Гонки при одновременных списаниях — через `DB::transaction` + `lockForUpdate()`.
-- Асинхронность блокчейна — зачисление только после подтверждений.
-- Ошибки округления — суммы в минимальных единицах (`integer`).
+------------------------------------------------------------------------
 
-## API (текущие маршруты)
+# 2. Architecture Highlights
 
-- `GET /api/wallet` — получить баланс.
-- `GET /api/wallet/ledger` — получить историю операций.
-- `POST /api/webhooks/deposits` — принять событие депозита.
-- `POST /api/withdrawals` — создать вывод.
-- `POST /api/withdrawals/{withdrawal}/complete` — подтвердить вывод.
-- `POST /api/withdrawals/{withdrawal}/fail` — завершить вывод с ошибкой.
-- `POST /api/transfers` — перевод между кошельками.
+Problem                         Solution
+  ------------------------------- --------------------------------------------
+Double spending                 Distributed wallet locks + DB transactions
+Duplicate API requests          Idempotency keys
+Lost async events               Outbox pattern
+Financial consistency           Double‑entry ledger
+Ledger corruption               Reconciliation checks
+Expensive balance calculation   Ledger snapshots
 
-## Фоновые задачи
+------------------------------------------------------------------------
 
-- `ConfirmDepositJob` — повторно проверяет `pending` депозиты и подтверждает зачисление.
+# 3. Архитектура системы
 
-## Важно
+В проекте используется **layered architecture**:
 
-Этот репозиторий сейчас содержит модульную реализацию (миграции/модели/сервисы/контроллеры/тесты), но не полный Laravel-каркас приложения (`composer.json`, `artisan`, `bootstrap/app.php` и т.д.).
+Layer            Назначение
+  ---------------- -------------------------------------
+HTTP             API controllers, request validation
+Application      Use cases, orchestration
+Domain           бизнес‑правила и инварианты
+Infrastructure   БД, Redis, очереди
 
-## Architecture Iteration (TransferFunds)
+## Архитектурный поток
 
-Добавлен первый production-итеративный срез с разделением слоёв:
+``` mermaid
+flowchart TD
 
-- `app/Http/*` — входной HTTP-слой (`TransferController`, `TransferFundsRequest`).
-- `app/Application/*` — use case + DTO + контракты (`TransferFundsService`).
-- `app/Domain/*` — бизнес-модель кошелька, инварианты, domain events.
-- `app/Infrastructure/*` — Eloquent-репозитории, event bus, idempotency store, jobs.
+API[Client API Request]
 
-### Transfer Flow
+API --> Controller
+Controller --> UseCase[TransferFundsService]
 
-1. Контроллер валидирует запрос и формирует `TransferFundsInput`.
-2. Use case стартует транзакцию.
-3. Проверяется `Idempotency-Key`.
-4. Кошельки читаются с `lockForUpdate()` в фиксированном порядке (`sort(ids)`) для снижения риска deadlock.
-5. Domain-методы выполняют инварианты (`same wallet`, `asset mismatch`, `insufficient funds`).
-6. Сохраняются кошельки, создаются ledger-записи и запись transfer.
-7. Сохраняется idempotency-result, публикуются domain events.
-8. Listener отправляет async job для побочных эффектов (notification/audit hook).
+UseCase --> Velocity[Velocity Limit Check]
+Velocity --> Idempotency[Idempotency Validation]
 
-### Double-Entry Ledger (Transfer)
+Idempotency --> Lock[Distributed Wallet Lock]
+Lock --> Transaction[Database Transaction]
 
-Для `transfer` каждая операция фиксируется двумя записями в `wallet_ledger_entries`:
+Transaction --> Ledger[Ledger Service<br>Double Entry]
+Ledger --> Wallet[Wallet Balance Update]
 
-- `direction=debit`, `type=transfer` для кошелька-отправителя.
-- `direction=credit`, `type=transfer` для кошелька-получателя.
+Wallet --> Outbox[Outbox Event Write]
+Outbox --> DB[(Database)]
 
-Инвариант: сумма `debit` должна быть равна сумме `credit` для `type=transfer`.
+DB --> Worker[Outbox Worker]
+Worker --> EventBus[Event Bus]
 
-### Новые таблицы
-
-- `transfers` — реестр переводов.
-- `idempotency_keys` — результат обработки idempotent-операций по `scope + key`.
-
-### Регистрация провайдера
-
-Для полноценного запуска в полном Laravel-каркасе нужно зарегистрировать
-`App\\Infrastructure\\Providers\\WalletModuleServiceProvider`.
-
-## Ledger Architecture
-
-Введён выделенный доменный модуль `app/Domain/Ledger`:
-
-- `LedgerEntry` — доменная запись журнала.
-- `LedgerRepository` — контракт append-only хранилища.
-- `LedgerService` — единая точка записи проводок (`appendDebit`, `appendCredit`, `appendTransferEntries`).
-- `LedgerInvariantViolation` — исключение нарушения double-entry инварианта.
-
-Ключевой принцип: ledger append-only. Обновление и удаление записей запрещены.
-
-## Double-Entry Accounting
-
-Для перевода создаются ровно две записи:
-
-- debit в кошельке отправителя;
-- credit в кошельке получателя.
-
-Обе записи имеют `type=transfer`, общий `reference_id` (id перевода) и одинаковую сумму.
-`LedgerService` гарантирует инвариант: `SUM(debit) == SUM(credit)`.
-
-## Reconciliation Service
-
-Добавлен `ReconciliationService` (`app/Application/Services/ReconciliationService.php`).
-
-Проверка:
-
-- `wallet.balance == signed_sum(ledger entries for wallet)`,
-где `signed_sum = credits - debits`.
-
-Если найдено расхождение, выбрасывается `ReconciliationException`.
-
-Также добавлена CLI-команда:
-
-- `php artisan wallet:reconcile`
-
-Команда проходит по всем кошелькам и выводит:
-
-- `OK wallets`
-- `Inconsistent wallets`
-
-## Transfer Flow Diagram
-
-```mermaid
-flowchart LR
-    A["Transfer request"] --> B["Transfer use case"]
-    B --> C["Create Transfer"]
-    C --> D["LedgerService appendTransferEntries"]
-    D --> E["Update Wallet Balances"]
-    E --> F["Store Idempotency Result"]
-    F --> G["Emit TransferCompleted event"]
-    G --> H["Async processing (job/listeners)"]
+EventBus --> Async[Async Jobs<br>Notifications / Analytics]
 ```
 
-## Stripe-Style Idempotency
+------------------------------------------------------------------------
 
-Для `idempotency_keys` добавлен `request_hash`:
+# 4. Domain Model
 
-- при входящем запросе считается детерминированный hash payload;
-- если ключ уже существует и hash совпадает, возвращается сохранённый response;
-- если ключ существует и hash отличается, выбрасывается `IdempotencyConflictException`;
-- если ключ новый, сохраняются key + request_hash + response.
+Основные доменные сущности:
 
-Хеширование вынесено в:
+Entity           Description
+  ---------------- -----------------------------------
+Wallet           баланс пользователя
+Transfer         перевод между кошельками
+LedgerEntry      финансовая проводка
+IdempotencyKey   защита от повторных операций
+OutboxEvent      событие для асинхронной обработки
 
-- `app/Infrastructure/Idempotency/RequestHasher.php`
+Value Objects:
 
-## Outbox Pattern
+-   Money
+-   TransferId
+-   WalletId
 
-Добавлен transactional outbox:
+------------------------------------------------------------------------
 
-- таблица `outbox_events` (`pending/processed/failed`);
-- в транзакции пишутся бизнес-данные + outbox-событие;
-- после commit отдельный worker публикует события в `EventBus`.
+# 5. Основные инженерные решения
 
-Доменные и инфраструктурные компоненты:
+## 5.1 Double‑entry ledger
 
-- `app/Domain/Outbox/OutboxEvent.php`
-- `app/Domain/Outbox/OutboxRepository.php`
-- `app/Infrastructure/Persistence/Eloquent/Repositories/EloquentOutboxRepository.php`
-- `app/Infrastructure/Jobs/PublishOutboxEventsJob.php`
+Каждая финансовая операция записывается двумя проводками:
 
-`PublishOutboxEventsJob` запускается каждую минуту через scheduler.
+    wallet_A  -100  debit
+    wallet_B  +100  credit
 
-## Velocity Limits (Risk Layer)
+Инвариант:
 
-Добавлен доменный risk-сервис:
+    SUM(debit) == SUM(credit)
 
-- `app/Domain/Risk/VelocityLimitService.php`
-- `app/Domain/Risk/Exceptions/VelocityLimitExceeded.php`
+Почему это важно:
 
-Базовые ограничения:
+-   предотвращает «создание» или «потерю» денег
+-   упрощает аудит
+-   делает систему проверяемой
 
-- не более 10 переводов в минуту на кошелёк;
-- не более 100000 в час на кошелёк.
+------------------------------------------------------------------------
 
-Проверка применяется в `TransferFundsService` до ledger-операций.
+## 5.2 Idempotent API
 
-## Updated Architecture Diagram
+Используется Stripe‑style идемпотентность.
 
-```mermaid
-flowchart LR
-    A["API"] --> B["Use Case"]
-    B --> C["Domain"]
-    C --> D["Ledger"]
-    D --> E["Outbox"]
-    E --> F["Worker"]
-    F --> G["Event Bus"]
+    same key + same request → возвращается сохранённый ответ
+    same key + different request → ошибка
+
+Это защищает систему от:
+
+-   повторных запросов клиента
+-   сетевых ретраев
+-   двойных списаний
+
+------------------------------------------------------------------------
+
+## 5.3 Distributed wallet locking
+
+Перед переводом система берёт Redis‑lock на кошельки.
+
+Пример ключа:
+
+    wallet_lock:{wallet_id}
+
+Это предотвращает race conditions при конкурентных переводах.
+
+------------------------------------------------------------------------
+
+## 5.4 Outbox Pattern
+
+События пишутся в таблицу `outbox_events` в рамках той же транзакции.
+
+Flow:
+
+    write business data
+    write outbox event
+    commit
+    worker publishes event
+
+Это гарантирует, что событие не потеряется.
+
+------------------------------------------------------------------------
+
+## 5.5 Velocity limits (Risk layer)
+
+Добавлены антифрод‑ограничения:
+
+-   лимит количества переводов в минуту
+-   лимит суммарного объёма переводов в час
+
+При превышении выбрасывается доменная ошибка.
+
+------------------------------------------------------------------------
+
+## 5.6 Ledger reconciliation
+
+Периодическая проверка:
+
+    wallet.balance == SUM(ledger entries)
+
+Это позволяет обнаружить рассинхронизацию состояния.
+
+------------------------------------------------------------------------
+
+## 5.7 Ledger snapshotting
+
+Добавлены снапшоты кошельков (`wallet_snapshots`).
+
+Баланс может вычисляться так:
+
+    snapshot_balance + SUM(new ledger entries)
+
+Это снижает стоимость пересчёта.
+
+------------------------------------------------------------------------
+
+## 5.8 Event replay
+
+Система может переигрывать события ledger:
+
+-   для аудита
+-   для восстановления состояния
+-   для пересборки аналитики
+
+------------------------------------------------------------------------
+
+# 6. Flow перевода средств
+
+``` mermaid
+sequenceDiagram
+
+participant Client
+participant API
+participant UseCase
+participant Lock
+participant DB
+participant Ledger
+participant Outbox
+participant Worker
+
+Client->>API: POST /transfer
+API->>UseCase: TransferFundsService
+
+UseCase->>UseCase: Velocity check
+UseCase->>UseCase: Idempotency validation
+
+UseCase->>Lock: acquire wallet locks
+
+UseCase->>DB: begin transaction
+UseCase->>Ledger: append debit + credit
+UseCase->>DB: update wallet balances
+UseCase->>Outbox: write event
+
+UseCase->>DB: commit
+
+Worker->>Outbox: publish events
 ```
 
-## Distributed Locking
+------------------------------------------------------------------------
 
-Для защиты от конкурентных переводов добавлен распределённый lock-слой:
+# 7. CLI команды
 
-- `app/Domain/Locking/WalletLockService.php` (доменный контракт)
-- `app/Infrastructure/Locking/RedisWalletLockService.php` (Redis/Laravel lock)
+Доступные утилиты:
 
-`TransferFundsService` захватывает lock для обоих кошельков до начала транзакции.
-Формат ключа: `wallet_lock:{wallet_id}`.
+    php artisan wallet:reconcile
+    php artisan wallet:snapshot
+    php artisan ledger:replay
 
-Lock имеет TTL и авто-истечение, что снижает риск вечных блокировок.
+------------------------------------------------------------------------
 
-## Ledger Snapshotting
+# 8. Технологический стек
 
-Добавлены снапшоты состояния кошелька для ускорения расчётов и сверок:
+-   Laravel
+-   PHP 8.1
+-   PostgreSQL
+-   Redis
+-   Queue workers
 
-- таблица `wallet_snapshots` (`wallet_id`, `balance`, `last_ledger_id`, `created_at`)
-- сервис `app/Application/Services/LedgerSnapshotService.php`
-- команда `php artisan wallet:snapshot`
+------------------------------------------------------------------------
 
-Снапшоты не изменяют ledger-историю (ledger остаётся append-only).
+# 9. Тестирование
 
-## Event Replay
+В проекте реализованы:
 
-Добавлена команда `php artisan ledger:replay`.
+-   unit‑тесты доменных сервисов
+-   feature‑тесты transfer flow
+-   тесты инвариантов ledger
 
-Она:
+------------------------------------------------------------------------
 
-- читает ledger-записи по порядку;
-- переигрывает их в derived state;
-- сравнивает derived balance с текущим состоянием кошельков.
+# 10. Почему такие архитектурные решения
 
-Использование: аудит, реконсиляция, восстановление аналитических read-model.
+Проект вдохновлён практиками финтех‑систем (Stripe, Coinbase):
 
-## Lock + Outbox Flow Diagram
+-   явные инварианты на уровне домена
+-   безопасные ретраи
+-   гарантированная доставка событий
+-   воспроизводимость состояния
 
-```mermaid
-flowchart LR
-    A["API"] --> B["UseCase"]
-    B --> C["Lock"]
-    C --> D["Ledger"]
-    D --> E["Wallet"]
-    E --> F["Outbox"]
-    F --> G["Worker"]
-```
+------------------------------------------------------------------------
+
+# 11. Why this project exists
+
+Большинство pet‑проектов backend разработчиков --- это CRUD API.
+
+Этот проект создан как упражнение в проектировании финансовых
+backend‑систем.
+
+Основная цель --- реализовать архитектурные паттерны, используемые в
+production fintech сервисах.
