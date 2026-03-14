@@ -7,11 +7,13 @@ use App\Application\Contracts\IdempotencyStore;
 use App\Application\Contracts\TransactionManager;
 use App\Application\DTO\TransferFundsInput;
 use App\Application\DTO\TransferFundsResult;
+use App\Domain\Ledger\LedgerService;
 use App\Domain\Transfer\Events\TransferCompleted;
+use App\Domain\Transfer\TransferId;
 use App\Domain\Transfer\TransferRepository;
 use App\Domain\Wallet\Exceptions\CurrencyMismatch;
 use App\Domain\Wallet\Exceptions\InvalidWalletOperation;
-use App\Domain\Wallet\WalletLedgerRepository;
+use App\Domain\Wallet\Money;
 use App\Domain\Wallet\WalletRepository;
 use Illuminate\Database\QueryException;
 
@@ -20,7 +22,7 @@ final class TransferFundsService
     public function __construct(
         private readonly TransactionManager $transactionManager,
         private readonly WalletRepository $walletRepository,
-        private readonly WalletLedgerRepository $walletLedgerRepository,
+        private readonly LedgerService $ledgerService,
         private readonly TransferRepository $transferRepository,
         private readonly IdempotencyStore $idempotencyStore,
         private readonly EventBus $eventBus,
@@ -62,12 +64,7 @@ final class TransferFundsService
                 if ($fromWallet->asset() !== $toWallet->asset()) {
                     throw new CurrencyMismatch();
                 }
-
-                $fromWallet->debitAvailable($input->amount);
-                $toWallet->credit($input->amount);
-
-                $this->walletRepository->save($fromWallet);
-                $this->walletRepository->save($toWallet);
+                $money = new Money($input->amount, $fromWallet->asset());
 
                 $transfer = $this->transferRepository->create(
                     fromWalletId: $fromWallet->id(),
@@ -77,38 +74,19 @@ final class TransferFundsService
                     idempotencyKey: $input->idempotencyKey,
                 );
 
-                $debitAmount = $input->amount;
-                $creditAmount = $input->amount;
-
-                if ($debitAmount !== $creditAmount) {
-                    throw new InvalidWalletOperation('Transfer ledger entries are unbalanced.');
-                }
-
-                $this->walletLedgerRepository->append(
-                    walletId: $fromWallet->id(),
-                    direction: 'debit',
-                    type: 'transfer',
-                    amount: $debitAmount,
-                    idempotencyKey: sprintf('transfer:debit:%s', $input->idempotencyKey),
-                    referenceType: 'transfer',
-                    referenceId: $transfer->id(),
-                    meta: [
-                        'counterparty_wallet_id' => $toWallet->id(),
-                    ]
+                $this->ledgerService->appendTransferEntries(
+                    from: $fromWallet,
+                    to: $toWallet,
+                    amount: $money,
+                    transferId: new TransferId($transfer->id()),
+                    idempotencyKey: $input->idempotencyKey
                 );
 
-                $this->walletLedgerRepository->append(
-                    walletId: $toWallet->id(),
-                    direction: 'credit',
-                    type: 'transfer',
-                    amount: $creditAmount,
-                    idempotencyKey: sprintf('transfer:credit:%s', $input->idempotencyKey),
-                    referenceType: 'transfer',
-                    referenceId: $transfer->id(),
-                    meta: [
-                        'counterparty_wallet_id' => $fromWallet->id(),
-                    ]
-                );
+                $fromWallet->debitAvailable($money->amount());
+                $toWallet->credit($money->amount());
+
+                $this->walletRepository->save($fromWallet);
+                $this->walletRepository->save($toWallet);
 
                 $result = new TransferFundsResult(
                     transferId: $transfer->id(),

@@ -106,3 +106,57 @@
 
 Для полноценного запуска в полном Laravel-каркасе нужно зарегистрировать
 `App\\Infrastructure\\Providers\\WalletModuleServiceProvider`.
+
+## Ledger Architecture
+
+Введён выделенный доменный модуль `app/Domain/Ledger`:
+
+- `LedgerEntry` — доменная запись журнала.
+- `LedgerRepository` — контракт append-only хранилища.
+- `LedgerService` — единая точка записи проводок (`appendDebit`, `appendCredit`, `appendTransferEntries`).
+- `LedgerInvariantViolation` — исключение нарушения double-entry инварианта.
+
+Ключевой принцип: ledger append-only. Обновление и удаление записей запрещены.
+
+## Double-Entry Accounting
+
+Для перевода создаются ровно две записи:
+
+- debit в кошельке отправителя;
+- credit в кошельке получателя.
+
+Обе записи имеют `type=transfer`, общий `reference_id` (id перевода) и одинаковую сумму.
+`LedgerService` гарантирует инвариант: `SUM(debit) == SUM(credit)`.
+
+## Reconciliation Service
+
+Добавлен `ReconciliationService` (`app/Application/Services/ReconciliationService.php`).
+
+Проверка:
+
+- `wallet.balance == signed_sum(ledger entries for wallet)`,
+где `signed_sum = credits - debits`.
+
+Если найдено расхождение, выбрасывается `ReconciliationException`.
+
+Также добавлена CLI-команда:
+
+- `php artisan wallet:reconcile`
+
+Команда проходит по всем кошелькам и выводит:
+
+- `OK wallets`
+- `Inconsistent wallets`
+
+## Transfer Flow Diagram
+
+```mermaid
+flowchart LR
+    A["Transfer request"] --> B["Transfer use case"]
+    B --> C["Create Transfer"]
+    C --> D["LedgerService appendTransferEntries"]
+    D --> E["Update Wallet Balances"]
+    E --> F["Store Idempotency Result"]
+    F --> G["Emit TransferCompleted event"]
+    G --> H["Async processing (job/listeners)"]
+```

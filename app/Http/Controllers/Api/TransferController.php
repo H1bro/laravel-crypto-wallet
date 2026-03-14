@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Application\DTO\TransferFundsInput;
 use App\Application\UseCases\TransferFundsService;
+use App\Domain\Ledger\Exceptions\LedgerInvariantViolation;
 use App\Domain\Wallet\Exceptions\CurrencyMismatch;
 use App\Domain\Wallet\Exceptions\InsufficientFunds;
 use App\Domain\Wallet\Exceptions\InvalidWalletOperation;
@@ -35,7 +36,7 @@ class TransferController extends Controller
                 amount: (int) $data['amount'],
                 idempotencyKey: $idempotencyKey,
             ));
-        } catch (InsufficientFunds|CurrencyMismatch|InvalidWalletOperation $exception) {
+        } catch (InsufficientFunds|CurrencyMismatch|InvalidWalletOperation|LedgerInvariantViolation $exception) {
             return response()->json([
                 'message' => $exception->getMessage(),
             ], 422);

@@ -5,14 +5,14 @@ namespace Tests\Unit;
 use App\Application\Contracts\EventBus;
 use App\Application\Contracts\IdempotencyStore;
 use App\Application\Contracts\TransactionManager;
+use App\Domain\Ledger\LedgerRepository;
 use App\Domain\Transfer\TransferRepository;
-use App\Domain\Wallet\WalletLedgerRepository;
 use App\Domain\Wallet\WalletRepository;
 use App\Infrastructure\Events\LaravelEventBus;
 use App\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Infrastructure\Persistence\Eloquent\Mappers\WalletMapper;
+use App\Infrastructure\Persistence\Eloquent\Repositories\EloquentLedgerRepository;
 use App\Infrastructure\Persistence\Eloquent\Repositories\EloquentTransferRepository;
-use App\Infrastructure\Persistence\Eloquent\Repositories\EloquentWalletLedgerRepository;
 use App\Infrastructure\Persistence\Eloquent\Repositories\EloquentWalletRepository;
 use App\Infrastructure\Persistence\LaravelTransactionManager;
 use App\Models\User;
@@ -35,7 +35,7 @@ class LedgerBalanceTest extends TestCase
 
         $this->app->singleton(WalletMapper::class, WalletMapper::class);
         $this->app->singleton(WalletRepository::class, EloquentWalletRepository::class);
-        $this->app->singleton(WalletLedgerRepository::class, EloquentWalletLedgerRepository::class);
+        $this->app->singleton(LedgerRepository::class, EloquentLedgerRepository::class);
         $this->app->singleton(TransferRepository::class, EloquentTransferRepository::class);
     }
 
