@@ -58,6 +58,7 @@
 - `POST /api/withdrawals` — создать вывод.
 - `POST /api/withdrawals/{withdrawal}/complete` — подтвердить вывод.
 - `POST /api/withdrawals/{withdrawal}/fail` — завершить вывод с ошибкой.
+- `POST /api/transfers` — перевод между кошельками.
 
 ## Фоновые задачи
 
@@ -66,3 +67,33 @@
 ## Важно
 
 Этот репозиторий сейчас содержит модульную реализацию (миграции/модели/сервисы/контроллеры/тесты), но не полный Laravel-каркас приложения (`composer.json`, `artisan`, `bootstrap/app.php` и т.д.).
+
+## Architecture Iteration (TransferFunds)
+
+Добавлен первый production-итеративный срез с разделением слоёв:
+
+- `app/Http/*` — входной HTTP-слой (`TransferController`, `TransferFundsRequest`).
+- `app/Application/*` — use case + DTO + контракты (`TransferFundsService`).
+- `app/Domain/*` — бизнес-модель кошелька, инварианты, domain events.
+- `app/Infrastructure/*` — Eloquent-репозитории, event bus, idempotency store, jobs.
+
+### Transfer Flow
+
+1. Контроллер валидирует запрос и формирует `TransferFundsInput`.
+2. Use case стартует транзакцию.
+3. Проверяется `Idempotency-Key`.
+4. Кошельки читаются с `lockForUpdate()` в фиксированном порядке (`sort(ids)`) для снижения риска deadlock.
+5. Domain-методы выполняют инварианты (`same wallet`, `asset mismatch`, `insufficient funds`).
+6. Сохраняются кошельки, создаются ledger-записи и запись transfer.
+7. Сохраняется idempotency-result, публикуются domain events.
+8. Listener отправляет async job для побочных эффектов (notification/audit hook).
+
+### Новые таблицы
+
+- `transfers` — реестр переводов.
+- `idempotency_keys` — результат обработки idempotent-операций по `scope + key`.
+
+### Регистрация провайдера
+
+Для полноценного запуска в полном Laravel-каркасе нужно зарегистрировать
+`App\\Infrastructure\\Providers\\WalletModuleServiceProvider`.

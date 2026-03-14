@@ -1,0 +1,41 @@
+<?php
+
+namespace App\Infrastructure\Providers;
+
+use App\Application\Contracts\EventBus;
+use App\Application\Contracts\IdempotencyStore;
+use App\Application\Contracts\TransactionManager;
+use App\Domain\Transfer\Events\TransferCompleted;
+use App\Domain\Transfer\TransferRepository;
+use App\Domain\Wallet\WalletLedgerRepository;
+use App\Domain\Wallet\WalletRepository;
+use App\Infrastructure\Events\LaravelEventBus;
+use App\Infrastructure\Events\Listeners\DispatchTransferNotificationListener;
+use App\Infrastructure\Idempotency\DatabaseIdempotencyStore;
+use App\Infrastructure\Persistence\Eloquent\Mappers\WalletMapper;
+use App\Infrastructure\Persistence\Eloquent\Repositories\EloquentTransferRepository;
+use App\Infrastructure\Persistence\Eloquent\Repositories\EloquentWalletLedgerRepository;
+use App\Infrastructure\Persistence\Eloquent\Repositories\EloquentWalletRepository;
+use App\Infrastructure\Persistence\LaravelTransactionManager;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\ServiceProvider;
+
+class WalletModuleServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->singleton(TransactionManager::class, LaravelTransactionManager::class);
+        $this->app->singleton(EventBus::class, LaravelEventBus::class);
+        $this->app->singleton(IdempotencyStore::class, DatabaseIdempotencyStore::class);
+
+        $this->app->singleton(WalletMapper::class, WalletMapper::class);
+        $this->app->singleton(WalletRepository::class, EloquentWalletRepository::class);
+        $this->app->singleton(WalletLedgerRepository::class, EloquentWalletLedgerRepository::class);
+        $this->app->singleton(TransferRepository::class, EloquentTransferRepository::class);
+    }
+
+    public function boot(): void
+    {
+        Event::listen(TransferCompleted::class, DispatchTransferNotificationListener::class);
+    }
+}
