@@ -2,6 +2,8 @@
 
 namespace App\Domain\Transfer;
 
+use DateTimeImmutable;
+
 interface TransferRepository
 {
     public function create(
@@ -13,4 +15,8 @@ interface TransferRepository
     ): Transfer;
 
     public function findByIdempotencyKey(string $idempotencyKey): ?Transfer;
+
+    public function countOutgoingSince(int $walletId, DateTimeImmutable $since): int;
+
+    public function sumOutgoingAmountSince(int $walletId, DateTimeImmutable $since): int;
 }

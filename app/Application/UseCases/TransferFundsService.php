@@ -2,12 +2,14 @@
 
 namespace App\Application\UseCases;
 
-use App\Application\Contracts\EventBus;
 use App\Application\Contracts\IdempotencyStore;
+use App\Application\Contracts\RequestHasher;
 use App\Application\Contracts\TransactionManager;
 use App\Application\DTO\TransferFundsInput;
 use App\Application\DTO\TransferFundsResult;
 use App\Domain\Ledger\LedgerService;
+use App\Domain\Outbox\OutboxRepository;
+use App\Domain\Risk\VelocityLimitService;
 use App\Domain\Transfer\Events\TransferCompleted;
 use App\Domain\Transfer\TransferId;
 use App\Domain\Transfer\TransferRepository;
@@ -23,22 +25,25 @@ final class TransferFundsService
         private readonly TransactionManager $transactionManager,
         private readonly WalletRepository $walletRepository,
         private readonly LedgerService $ledgerService,
+        private readonly VelocityLimitService $velocityLimitService,
+        private readonly OutboxRepository $outboxRepository,
         private readonly TransferRepository $transferRepository,
         private readonly IdempotencyStore $idempotencyStore,
-        private readonly EventBus $eventBus,
+        private readonly RequestHasher $requestHasher,
     ) {
     }
 
     public function handle(TransferFundsInput $input): TransferFundsResult
     {
-        $existing = $this->findExistingResult($input->idempotencyKey);
+        $requestHash = $this->requestHasher->hash($input->toRequestPayload());
+        $existing = $this->findExistingResult($input->idempotencyKey, $requestHash);
         if ($existing !== null) {
             return $existing;
         }
 
         try {
             /** @var TransferFundsResult $result */
-            $result = $this->transactionManager->run(function () use ($input): TransferFundsResult {
+            $result = $this->transactionManager->run(function () use ($input, $requestHash): TransferFundsResult {
                 if ($input->amount <= 0) {
                     throw new InvalidWalletOperation('Transfer amount must be positive.');
                 }
@@ -53,7 +58,7 @@ final class TransferFundsService
                 $walletA = $this->walletRepository->getByIdForUpdate($walletIds[0]);
                 $walletB = $this->walletRepository->getByIdForUpdate($walletIds[1]);
 
-                $existingInsideTx = $this->findExistingResult($input->idempotencyKey);
+                $existingInsideTx = $this->findExistingResult($input->idempotencyKey, $requestHash);
                 if ($existingInsideTx !== null) {
                     return $existingInsideTx;
                 }
@@ -64,6 +69,8 @@ final class TransferFundsService
                 if ($fromWallet->asset() !== $toWallet->asset()) {
                     throw new CurrencyMismatch();
                 }
+
+                $this->velocityLimitService->checkTransferAllowed($fromWallet->id(), $input->amount);
                 $money = new Money($input->amount, $fromWallet->asset());
 
                 $transfer = $this->transferRepository->create(
@@ -93,19 +100,15 @@ final class TransferFundsService
                     status: $transfer->status(),
                 );
 
-                $this->idempotencyStore->store($input->idempotencyKey, $result->toArray());
+                $this->outboxRepository->append(TransferCompleted::class, [
+                    'transfer_id' => $transfer->id(),
+                    'from_wallet_id' => $fromWallet->id(),
+                    'to_wallet_id' => $toWallet->id(),
+                    'amount' => $input->amount,
+                    'asset' => $fromWallet->asset(),
+                ]);
 
-                $this->eventBus->publish(
-                    ...$fromWallet->releaseEvents(),
-                    ...$toWallet->releaseEvents(),
-                    new TransferCompleted(
-                        transferId: $transfer->id(),
-                        fromWalletId: $fromWallet->id(),
-                        toWalletId: $toWallet->id(),
-                        amount: $input->amount,
-                        asset: $fromWallet->asset(),
-                    )
-                );
+                $this->idempotencyStore->store($input->idempotencyKey, $requestHash, $result->toArray());
 
                 return $result;
             });
@@ -114,7 +117,7 @@ final class TransferFundsService
                 throw $exception;
             }
 
-            $existingAfterConflict = $this->findExistingResult($input->idempotencyKey);
+            $existingAfterConflict = $this->findExistingResult($input->idempotencyKey, $requestHash);
             if ($existingAfterConflict === null) {
                 throw $exception;
             }
@@ -125,9 +128,9 @@ final class TransferFundsService
         return $result;
     }
 
-    private function findExistingResult(string $idempotencyKey): ?TransferFundsResult
+    private function findExistingResult(string $idempotencyKey, string $requestHash): ?TransferFundsResult
     {
-        $existing = $this->idempotencyStore->find($idempotencyKey);
+        $existing = $this->idempotencyStore->find($idempotencyKey, $requestHash);
         if (!is_array($existing)) {
             return null;
         }

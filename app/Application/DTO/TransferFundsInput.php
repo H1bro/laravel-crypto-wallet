@@ -11,4 +11,13 @@ final class TransferFundsInput
         public readonly string $idempotencyKey,
     ) {
     }
+
+    public function toRequestPayload(): array
+    {
+        return [
+            'from_wallet_id' => $this->fromWalletId,
+            'to_wallet_id' => $this->toWalletId,
+            'amount' => $this->amount,
+        ];
+    }
 }

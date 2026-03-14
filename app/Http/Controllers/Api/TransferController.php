@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Application\DTO\TransferFundsInput;
+use App\Application\Exceptions\IdempotencyConflictException;
 use App\Application\UseCases\TransferFundsService;
 use App\Domain\Ledger\Exceptions\LedgerInvariantViolation;
+use App\Domain\Risk\Exceptions\VelocityLimitExceeded;
 use App\Domain\Wallet\Exceptions\CurrencyMismatch;
 use App\Domain\Wallet\Exceptions\InsufficientFunds;
 use App\Domain\Wallet\Exceptions\InvalidWalletOperation;
@@ -40,6 +42,14 @@ class TransferController extends Controller
             return response()->json([
                 'message' => $exception->getMessage(),
             ], 422);
+        } catch (IdempotencyConflictException $exception) {
+            return response()->json([
+                'message' => $exception->getMessage(),
+            ], 409);
+        } catch (VelocityLimitExceeded $exception) {
+            return response()->json([
+                'message' => $exception->getMessage(),
+            ], 429);
         }
 
         return response()->json($result->toArray());

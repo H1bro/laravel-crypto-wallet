@@ -4,7 +4,7 @@ namespace App\Application\Contracts;
 
 interface IdempotencyStore
 {
-    public function find(string $key): ?array;
+    public function find(string $key, string $requestHash): ?array;
 
-    public function store(string $key, array $result): void;
+    public function store(string $key, string $requestHash, array $result): void;
 }

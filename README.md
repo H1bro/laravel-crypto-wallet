@@ -160,3 +160,59 @@ flowchart LR
     F --> G["Emit TransferCompleted event"]
     G --> H["Async processing (job/listeners)"]
 ```
+
+## Stripe-Style Idempotency
+
+Для `idempotency_keys` добавлен `request_hash`:
+
+- при входящем запросе считается детерминированный hash payload;
+- если ключ уже существует и hash совпадает, возвращается сохранённый response;
+- если ключ существует и hash отличается, выбрасывается `IdempotencyConflictException`;
+- если ключ новый, сохраняются key + request_hash + response.
+
+Хеширование вынесено в:
+
+- `app/Infrastructure/Idempotency/RequestHasher.php`
+
+## Outbox Pattern
+
+Добавлен transactional outbox:
+
+- таблица `outbox_events` (`pending/processed/failed`);
+- в транзакции пишутся бизнес-данные + outbox-событие;
+- после commit отдельный worker публикует события в `EventBus`.
+
+Доменные и инфраструктурные компоненты:
+
+- `app/Domain/Outbox/OutboxEvent.php`
+- `app/Domain/Outbox/OutboxRepository.php`
+- `app/Infrastructure/Persistence/Eloquent/Repositories/EloquentOutboxRepository.php`
+- `app/Infrastructure/Jobs/PublishOutboxEventsJob.php`
+
+`PublishOutboxEventsJob` запускается каждую минуту через scheduler.
+
+## Velocity Limits (Risk Layer)
+
+Добавлен доменный risk-сервис:
+
+- `app/Domain/Risk/VelocityLimitService.php`
+- `app/Domain/Risk/Exceptions/VelocityLimitExceeded.php`
+
+Базовые ограничения:
+
+- не более 10 переводов в минуту на кошелёк;
+- не более 100000 в час на кошелёк.
+
+Проверка применяется в `TransferFundsService` до ledger-операций.
+
+## Updated Architecture Diagram
+
+```mermaid
+flowchart LR
+    A["API"] --> B["Use Case"]
+    B --> C["Domain"]
+    C --> D["Ledger"]
+    D --> E["Outbox"]
+    E --> F["Worker"]
+    F --> G["Event Bus"]
+```

@@ -11,6 +11,7 @@ class IdempotencyKeyModel extends Model
     protected $fillable = [
         'key',
         'scope',
+        'request_hash',
         'result',
     ];
 
